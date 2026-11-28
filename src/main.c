@@ -33,6 +33,7 @@ int main(void) {
     SifInitRpc(0);
     SifLoadModule("rom0:SIO2MAN", 0, NULL); SifLoadModule("rom0:PADMAN", 0, NULL);
     padInit(0); padPortOpen(0, 0, padBuf); while (padGetState(0, 0) != PAD_STATE_STABLE) ;
+    padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_LOCK); while (padGetState(0, 0) != PAD_STATE_STABLE) ;
 
     GSGLOBAL *g = gsKit_init_global();
     g->PSM = GS_PSM_CT16; g->PSMZ = GS_PSMZ_16S; g->ZBuffering = GS_SETTING_OFF;
@@ -40,7 +41,8 @@ int main(void) {
     dmaKit_init(D_CTRL_RELE_OFF, D_CTRL_MFD_OFF, D_CTRL_STS_UNSPEC, D_CTRL_STD_OFF, D_CTRL_RCYC_8, 1 << DMA_CHANNEL_GIF);
     dmaKit_chan_init(DMA_CHANNEL_GIF);
     gsKit_init_screen(g); gsKit_mode_switch(g, GS_ONESHOT);
-    gsKit_set_primalpha(g, GS_BLEND_BACK2FRONT, 0);
+    gsKit_set_primalpha(g, GS_BLEND_BACK2FRONT, 1);
+    g->PrimAlphaEnable = GS_SETTING_ON;
 
     int n; unsigned char *skel = load_file("SKEL.SPB", &n, 16);
     if (!skel || sp_load(skel, n)) die(g, "SKEL.SPB missing/bad");
@@ -57,26 +59,27 @@ int main(void) {
     int anim = 0, paused = 0, bones = 0, oldpad = 0;
     float time = 0, speed = 1, zoom = 0.5f, panx = 0, pany = 0;
     for (;;) {
-        struct padButtonStatus pad; int btn = 0;
-        if (padGetState(0, 0) == PAD_STATE_STABLE && padRead(0, 0, &pad)) btn = 0xffff ^ pad.btns;
+        struct padButtonStatus pad; int btn = 0, ok = 0;
+        if (padGetState(0, 0) == PAD_STATE_STABLE && padRead(0, 0, &pad)) { ok = 1; btn = 0xffff ^ pad.btns; }
         int hit = btn & ~oldpad; oldpad = btn;
         if (hit & PAD_CROSS)    paused ^= 1;
         if (hit & PAD_SQUARE)   bones ^= 1;
         if (hit & PAD_TRIANGLE) { zoom = 0.5f; panx = pany = 0; speed = 1; }
         if (hit & PAD_R1) { anim = (anim + 1) % sp_anim_count(); time = 0; }
         if (hit & PAD_L1) { anim = (anim + sp_anim_count() - 1) % sp_anim_count(); time = 0; }
-        if (btn & PAD_UP) zoom *= 1.02f;
-        if (btn & PAD_DOWN) zoom /= 1.02f;
-        if (hit & PAD_RIGHT) speed += 0.25f;
-        if (hit & PAD_LEFT) { speed -= 0.25f; if (speed < 0.25f) speed = 0.25f; }
-        if (padRead(0, 0, &pad)) {
-            if (pad.ljoy_h < 100 || pad.ljoy_h > 156) panx -= (pad.ljoy_h - 128) * 0.1f;
-            if (pad.ljoy_v < 100 || pad.ljoy_v > 156) pany -= (pad.ljoy_v - 128) * 0.1f;
+        if (btn & PAD_CIRCLE) {   /* hold Circle + D-pad to pan */
+            if (btn & PAD_LEFT) panx -= 4; if (btn & PAD_RIGHT) panx += 4;
+            if (btn & PAD_UP) pany -= 4;   if (btn & PAD_DOWN) pany += 4;
+        } else {
+            if (btn & PAD_UP) zoom *= 1.02f;
+            if (btn & PAD_DOWN) zoom /= 1.02f;
+            if (hit & PAD_RIGHT) speed += 0.25f;
+            if (hit & PAD_LEFT) { speed -= 0.25f; if (speed < 0.25f) speed = 0.25f; }
         }
         if (!paused) time += speed / 60.0f;
         sp_pose(anim, time);
 
-        float cx = 320 + panx, cy = 224 + pany + 15 * zoom * 2;   /* world origin on screen */
+        float cx = g->Width / 2 + panx, cy = g->Height / 2 + pany - 30 * zoom;   /* world origin on screen */
         gsKit_clear(g, GS_SETREG_RGBAQ(0x20, 0x20, 0x28, 0, 0));
         int m = sp_quads(q, 512);
         for (int i = 0; i < m; i++) {
