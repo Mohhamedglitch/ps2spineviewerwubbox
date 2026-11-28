@@ -1,0 +1,26 @@
+name: build
+on: [workflow_dispatch, push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ps2dev/ps2dev:latest
+    steps:
+      - name: Tools
+        run: apk add --no-cache git nodejs make cdrkit
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: make clean all
+      - name: Make ISO
+        run: |
+          rm -rf iso && mkdir -p iso/DATA
+          cp spineviewer.elf iso/SLUS_000.01
+          cp data/SKEL.SPB data/ATLAS.TEX iso/DATA/
+          printf 'BOOT2 = cdrom0:\\SLUS_000.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n' > iso/SYSTEM.CNF
+          mkisofs -l -iso-level 1 -V SPINEVIEW -o spineviewer.iso iso
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spineviewer
+          path: |
+            spineviewer.elf
+            spineviewer.iso
+            data/
